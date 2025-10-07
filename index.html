@@ -18,7 +18,7 @@
   <!-- Firebase 8.6.8 -->
   <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-firestore.js"></script>
-  <!-- TailwindCSS CDN -->
+  <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     body {
@@ -79,9 +79,528 @@
 <body>
   <div id="root"></div>
   <script type="text/babel">
-    // (Insert the entire JavaScript app code here from previous answer)
-    // It's already formatted, just copy the whole <script type="text/babel">...</script> 
-    // section and you are ready to go.
+
+    // Firebase Config and Initialization
+    const firebaseConfig = {
+      apiKey: "AIzaSyC0mm0N_G3n3r1c_K3Y",
+      authDomain: "ai-dashboard.firebaseapp.com",
+      projectId: "ai-dashboard",
+      storageBucket: "ai-dashboard.appspot.com",
+      messagingSenderId: "123456789012",
+      appId: "1:123456789012:web:abcdef123456"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+
+    const OPENAI_API_KEY = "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";
+
+    function generateId() {
+      return Math.random().toString(36).substr(2, 9);
+    }
+    function formatDate(date) {
+      if (!date) return "";
+      const d = date.toDate ? date.toDate() : new Date(date);
+      return d.toLocaleDateString() + " " + d.toLocaleTimeString([], {hour: "2-digit", minute:"2-digit"});
+    }
+    function Notification(props) {
+      React.useEffect(() => {
+        const timer = setTimeout(() => {
+          props.onClose();
+        }, 3000);
+        return () => clearTimeout(timer);
+      }, [props]);
+      return React.createElement(
+        "div",
+        {className: "notification " + (props.type === "error" ? "error" : "")},
+        React.createElement("span", null, props.message),
+        React.createElement("button", {onClick: props.onClose, "aria-label": "Close notification"}, "×")
+      );
+    }
+    function LoadingSpinner() {
+      return React.createElement("div", {className: "flex justify-center items-center py-8"}, React.createElement("div", {className: "spinner"}));
+    }
+    // Notes Tab
+    function NotesTab(props) {
+      const [notes, setNotes] = React.useState([]);
+      const [selectedNote, setSelectedNote] = React.useState(null);
+      const [title, setTitle] = React.useState("");
+      const [content, setContent] = React.useState("");
+      const [loading, setLoading] = React.useState(true);
+      const [search, setSearch] = React.useState("");
+      React.useEffect(() => {
+        const unsubscribe = db.collection("notes").orderBy("updatedAt", "desc")
+          .onSnapshot(snapshot => {
+            let notesList = [];
+            snapshot.forEach(doc => {
+              notesList.push({id: doc.id, ...doc.data()});
+            });
+            setNotes(notesList);
+            setLoading(false);
+            if (!selectedNote && notesList.length > 0) {
+              setSelectedNote(notesList[0]);
+              setTitle(notesList[0].title);
+              setContent(notesList[0].content);
+            }
+          }, (err) => {
+            setLoading(false);
+            props.showNotification("Failed to load notes: " + err.message, "error");
+          });
+        return () => unsubscribe();
+      }, []);
+      function selectNote(note) {
+        setSelectedNote(note);
+        setTitle(note.title);
+        setContent(note.content);
+      }
+      function saveNote() {
+        if (!selectedNote) {
+          const newNote = {
+            title: title || "Untitled",
+            content: content,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          };
+          db.collection("notes").add(newNote)
+          .then(() => props.showNotification("Note added"))
+          .catch((err) => props.showNotification("Error adding note: " + err.message, "error"));
+        } else {
+          db.collection("notes").doc(selectedNote.id).update({
+            title: title,
+            content: content,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+          })
+          .then(() => props.showNotification("Note updated"))
+          .catch((err) => props.showNotification("Error updating note: " + err.message, "error"));
+        }
+      }
+      function deleteNote() {
+        if (!selectedNote) return;
+        if (!window.confirm("Delete the selected note?")) return;
+        db.collection("notes").doc(selectedNote.id).delete()
+          .then(() => {
+            props.showNotification("Note deleted");
+            setSelectedNote(null);
+            setTitle("");
+            setContent("");
+          })
+          .catch((err) => props.showNotification("Error deleting note: " + err.message, "error"));
+      }
+      const filteredNotes = notes.filter(n => n.title.toLowerCase().includes(search.toLowerCase()));
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(
+          "div",
+          {className: "flex h-full flex-col w-full md:flex-row overflow-hidden"},
+          React.createElement("aside",
+            {
+              className: "bg-secondary w-full max-w-sm md:w-72 p-2 flex flex-col"
+            },
+            React.createElement("input", {
+              type: "search",
+              className: "rounded-md p-2 mb-2 text-dark bg-gray-50 text-gray-900",
+              placeholder: "Search notes...",
+              value: search,
+              onChange: (e) => setSearch(e.target.value),
+              "aria-label": "Search notes"
+            }),
+            React.createElement("div",
+              {
+                className: "flex-grow scrollable overflow-auto"
+              },
+              filteredNotes.length === 0 ?
+                React.createElement("p", {className:"p-4 text-center text-gray-400"},"No notes found.") :
+                filteredNotes.map(note =>
+                  React.createElement("button", {
+                    key: note.id,
+                    onClick: () => selectNote(note),
+                    className:
+                      "block w-full text-left px-4 py-2 rounded-md mb-1 truncate " +
+                      ((selectedNote && note.id === selectedNote.id) ? "bg-blue-700 text-white" : "hover:bg-blue-600 hover:text-white"),
+                    title: note.title,
+                    "aria-current": (selectedNote && note.id === selectedNote.id) ? "true" : "false",
+                    type: "button"
+                  }, note.title)
+                )
+            ),
+            React.createElement("button", {
+              onClick: () => {
+                setSelectedNote(null);
+                setTitle("");
+                setContent("");
+              },
+              className:"w-full mt-2 bg-blue-600 hover:bg-blue-700 rounded-md py-2 text-white",
+              type: "button"
+            }, "Add New Note")
+          ),
+          React.createElement("main", {
+            className: "flex-grow p-4 flex flex-col"
+          },
+            loading ? React.createElement(LoadingSpinner, null) :
+            React.createElement(React.Fragment, null,
+              React.createElement("input", {
+                type: "text", 
+                placeholder: "Note Title", 
+                className: "p-2 mb-2 rounded-md text-black",
+                value: title,
+                onChange: (e) => setTitle(e.target.value),
+                "aria-label": "Note title"
+              }),
+              React.createElement("textarea", {
+                placeholder: "Write your note here...",
+                className: "flex-grow rounded-md p-2 resize-none text-black",
+                value: content,
+                onChange: (e) => setContent(e.target.value),
+                "aria-label": "Note content"
+              }),
+              React.createElement("div", {className: "mt-2 flex space-x-2"},
+                React.createElement("button", {
+                  onClick: saveNote,
+                  className: "bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md",
+                  type: "button"
+                }, "Save"),
+                React.createElement("button", {
+                  onClick: deleteNote,
+                  disabled: !selectedNote,
+                  className: "bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-md disabled:opacity-50",
+                  type: "button"
+                }, "Delete")
+              )
+            )
+          ),
+        )
+      );
+    }
+
+    // Folders Tab
+    function FoldersTab(props) {
+      const [folders, setFolders] = React.useState([]);
+      const [newFolderName, setNewFolderName] = React.useState("");
+      const [loading, setLoading] = React.useState(true);
+      React.useEffect(() => {
+        const unsubscribe = db.collection("folders").orderBy("createdAt")
+          .onSnapshot((snapshot) => {
+            let list = [];
+            snapshot.forEach(doc => {
+              list.push({id: doc.id, ...doc.data()});
+            });
+            setFolders(list);
+            setLoading(false);
+          }, (err) => {
+            setLoading(false);
+            props.showNotification("Error loading folders: " + err.message, "error");
+          });
+        return () => unsubscribe();
+      }, []);
+      function addFolder() {
+        if (!newFolderName.trim()) {
+          props.showNotification("Folder name cannot be empty", "error");
+          return;
+        }
+        db.collection("folders").add({
+          name: newFolderName.trim(),
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        }).then(() => {
+          props.showNotification("Folder added");
+          setNewFolderName("");
+        }).catch((err) => props.showNotification("Error adding folder: " + err.message, "error"));
+      }
+      function deleteFolder(id) {
+        if (!window.confirm("Delete this folder?")) return;
+        db.collection("folders").doc(id).delete()
+          .then(() => props.showNotification("Folder deleted"))
+          .catch((err) => props.showNotification("Error deleting folder: " + err.message, "error"));
+      }
+      return React.createElement(
+        "div",
+        {className: "flex flex-col p-4 h-full"},
+        React.createElement("h2", {className: "text-lg font-semibold mb-2"}, "Folders"),
+        React.createElement("div", {className: "flex mb-4"},
+          React.createElement("input", {
+            type: "text",
+            className: "flex-grow p-2 rounded-l-md text-black",
+            placeholder: "New folder name",
+            value: newFolderName,
+            onChange: (e) => setNewFolderName(e.target.value)
+          }),
+          React.createElement("button", {
+            onClick: addFolder,
+            className: "bg-blue-600 px-4 py-2 rounded-r-md text-white",
+            type: "button"
+          }, "Add")
+        ),
+        loading ? React.createElement(LoadingSpinner, null) :
+        folders.length === 0 ? React.createElement("p", null, "No folders created.") :
+        React.createElement("ul", {
+          className: "flex-grow overflow-auto"
+        }, folders.map(folder =>
+          React.createElement("li", {key: folder.id, className: "flex justify-between items-center mb-2 bg-secondary p-2 rounded-md"},
+            React.createElement("span", null, folder.name),
+            React.createElement("button", {
+              onClick: () => deleteFolder(folder.id),
+              className: "text-red-500 hover:underline",
+              type: "button",
+              "aria-label": "Delete folder " + folder.name
+            }, "Delete")
+          )
+        ))
+      );
+    }
+
+    // Links Tab
+    function LinksTab(props) {
+      const [links, setLinks] = React.useState([]);
+      const [newLinkTitle, setNewLinkTitle] = React.useState("");
+      const [newLinkUrl, setNewLinkUrl] = React.useState("");
+      const [loading, setLoading] = React.useState(true);
+      React.useEffect(() => {
+        const unsubscribe = db.collection("links").orderBy("createdAt", "desc")
+          .onSnapshot(snapshot => {
+            let list = [];
+            snapshot.forEach(doc => list.push({id: doc.id, ...doc.data()}));
+            setLinks(list);
+            setLoading(false);
+          }, (err) => {
+            setLoading(false);
+            props.showNotification("Failed loading links: " + err.message, "error");
+          });
+        return () => unsubscribe();
+      }, []);
+      function addLink() {
+        if (!newLinkTitle.trim() || !newLinkUrl.trim()) {
+          props.showNotification("Title and URL are required", "error");
+          return;
+        }
+        db.collection("links").add({
+          title: newLinkTitle.trim(),
+          url: newLinkUrl.trim(),
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        }).then(() => {
+          props.showNotification("Link added");
+          setNewLinkTitle("");
+          setNewLinkUrl("");
+        }).catch(err => props.showNotification("Error adding link: " + err.message, "error"));
+      }
+      function deleteLink(id) {
+        if (!window.confirm("Delete this link?")) return;
+        db.collection("links").doc(id).delete()
+          .then(() => props.showNotification("Link deleted"))
+          .catch(err => props.showNotification("Error deleting link: " + err.message, "error"));
+      }
+      return React.createElement("div", {className: "flex flex-col p-4 h-full"},
+        React.createElement("h2", {className: "text-lg mb-3 font-semibold"}, "Links"),
+        React.createElement("div", {className: "flex mb-4"},
+          React.createElement("input", {
+            type: "text",
+            placeholder: "Link Title",
+            className: "flex-grow p-2 rounded-l-md text-black",
+            value: newLinkTitle,
+            onChange: (e) => setNewLinkTitle(e.target.value)
+          }),
+          React.createElement("input", {
+            type: "url",
+            placeholder: "Link URL",
+            className: "flex-grow p-2 text-black",
+            value: newLinkUrl,
+            onChange: (e) => setNewLinkUrl(e.target.value)
+          }),
+          React.createElement("button", {
+            onClick: addLink,
+            className: "bg-blue-600 px-4 py-2 rounded-r-md text-white",
+            type: "button"
+          }, "Add")
+        ),
+        loading ? React.createElement(LoadingSpinner, null) :
+        React.createElement("ul", {className: "flex-grow overflow-auto"},
+          links.length === 0 ? React.createElement("p", null, "No links saved.") :
+          links.map(link =>
+            React.createElement("li", {
+              key: link.id,
+              className: "flex justify-between items-center mb-2 bg-secondary p-2 rounded-md"
+             },
+             React.createElement("a", {
+                href: link.url,
+                target: "_blank",
+                rel: "noreferrer noopener",
+                className: "underline hover:text-blue-400",
+                title: link.url
+              }, link.title),
+              React.createElement("button", {
+                onClick: () => deleteLink(link.id),
+                className: "text-red-500 hover:underline",
+                type: "button",
+                "aria-label": "Delete link " + link.title
+              }, "Delete")
+            )
+          )
+        )
+      );
+    }
+
+    // AI Chat Tab
+    function AIChatTab(props) {
+      const [input, setInput] = React.useState("");
+      const [messages, setMessages] = React.useState([]);
+      const [loading, setLoading] = React.useState(false);
+      React.useEffect(() => {
+        const unsubscribe = db.collection("chat")
+          .orderBy("createdAt")
+          .onSnapshot(snapshot => {
+            let msgs = [];
+            snapshot.forEach(doc => msgs.push({id: doc.id, ...doc.data()}));
+            setMessages(msgs);
+          }, (err) => props.showNotification("Error loading chat: " + err.message, "error"));
+        return () => unsubscribe();
+      }, []);
+      function sendMessage() {
+        if (!input.trim()) return;
+        const userMsg = {
+          role: "user",
+          content: input.trim(),
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        };
+        setLoading(true);
+        db.collection("chat").add(userMsg).then(() => {
+          setInput("");
+          const lastMessages = messages
+            .concat([{role: "user", content: input.trim()}])
+            .slice(-10)
+            .map(msg => ({
+              role: msg.role,
+              content: msg.content
+            }));
+          callOpenAI(lastMessages);
+        }).catch(err => {
+          setLoading(false);
+          props.showNotification("Error sending message: " + err.message, "error");
+        });
+      }
+      function callOpenAI(conversation) {
+        fetch("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + OPENAI_API_KEY
+          },
+          body: JSON.stringify({
+            model: "gpt-4o",
+            messages: conversation
+          }),
+        })
+        .then(response => {
+          if (!response.ok) throw new Error("OpenAI API error: " + response.status);
+          return response.json();
+        })
+        .then(data => {
+          setLoading(false);
+          if (data && data.choices && data.choices.length > 0) {
+            const aiMsg = {
+              role: "assistant",
+              content: data.choices[0].message.content,
+              createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            };
+            db.collection("chat").add(aiMsg).catch((err) => props.showNotification("Error saving AI message: " + err.message, "error"));
+          }
+        })
+        .catch(err => {
+          setLoading(false);
+          props.showNotification("OpenAI API call failed: " + err.message, "error");
+        });
+      }
+      return React.createElement("div", {className: "flex flex-col h-full p-4"},
+        React.createElement("h2", {className: "text-lg font-semibold mb-3"}, "AI Chat"),
+        React.createElement("div", {
+          className: "flex-grow scrollable bg-secondary rounded-md p-3 mb-3 overflow-y-auto",
+          role: "log",
+          "aria-live": "polite",
+          "aria-relevant": "additions"
+        },
+          messages.length === 0 ?
+            React.createElement("p", {className: "text-gray-400"}, "Start the conversation...") :
+            messages.map(msg =>
+              React.createElement("div", {
+                key: msg.id,
+                className: (msg.role === "user" ? "text-right text-blue-300" : "text-left text-gray-300") + " mb-2"
+              }, msg.content)
+            ),
+          loading && React.createElement(LoadingSpinner, null)
+        ),
+        React.createElement("form", {
+          onSubmit: (e) => {
+            e.preventDefault();
+            sendMessage();
+          },
+          className: "flex space-x-2"
+        },
+          React.createElement("input", {
+            type: "text",
+            className: "flex-grow p-2 rounded-md text-black",
+            placeholder: "Ask a question...",
+            value: input,
+            onChange: (e) => setInput(e.target.value),
+            "aria-label": "Chat input"
+          }),
+          React.createElement("button", {
+            type: "submit",
+            className: "bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-md text-white",
+            disabled: loading
+          }, "Send")
+        )
+      );
+    }
+
+    // Main Application Component
+    function App() {
+      const [tab, setTab] = React.useState("notes");
+      const [notification, setNotification] = React.useState(null);
+      function showNotification(message, type) {
+        setNotification({message, type});
+      }
+      function closeNotification() {
+        setNotification(null);
+      }
+      const tabs = [
+        {key: "notes", label: "Notes"},
+        {key: "folders", label: "Folders/Files"},
+        {key: "links", label: "Links"},
+        {key: "aichat", label: "AI Chat"},
+      ];
+      return React.createElement(
+        "div",
+        {className: "flex h-full w-full"},
+        React.createElement("nav", {className: "bg-secondary w-28 flex flex-col py-4 text-center space-y-1"},
+          tabs.map(t =>
+            React.createElement("button", {
+              key: t.key,
+              onClick: () => setTab(t.key),
+              className: "text-white px-2 py-3 hover:bg-blue-700 rounded-md " + (tab === t.key ? "bg-blue-700" : ""),
+              type: "button",
+              "aria-current": (tab === t.key ? "page" : undefined)
+            }, t.label)
+          )
+        ),
+        React.createElement("section", {className: "flex-grow bg-primary text-gray-300 overflow-hidden"},
+          tab === "notes" && React.createElement(NotesTab, {showNotification}),
+          tab === "folders" && React.createElement(FoldersTab, {showNotification}),
+          tab === "links" && React.createElement(LinksTab, {showNotification}),
+          tab === "aichat" && React.createElement(AIChatTab, {showNotification})
+        ),
+        notification && React.createElement(Notification, {
+          message: notification.message,
+          type: notification.type,
+          onClose: closeNotification
+        })
+      );
+    }
+    (function(){
+      var rootElement = document.getElementById('root');
+      if (ReactDOM.createRoot) {
+        ReactDOM.createRoot(rootElement).render(React.createElement(App, null));
+      } else {
+        ReactDOM.render(React.createElement(App, null), rootElement);
+      }
+    })();
+
   </script>
 </body>
 </html>
